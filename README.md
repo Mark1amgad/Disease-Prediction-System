@@ -281,7 +281,9 @@ Produces `Disease Prediction System.exe` in the project root. Copy the `models/`
 
 ---
 
-## Author
+### Author
+* **Mark Amgad Nassief Botros Mekhaiel**
+  * *Artificial Intelligence Engineering Student*
+  * *Faculty of Computer Science and Engineering*
+  * *New Mansoura University*
 
-**Mark Amgad Nassief Botros Mekhaiel**
-Artificial Intelligence Engineering — New Mansoura University
