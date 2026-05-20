@@ -128,3 +128,11 @@ The project features a tailored `.gitignore` to prevent accidental commits of la
 *   `train_models.py`: Machine learning training pipeline. Loads the multiclass data, handles stratified splits, builds ML pre-processing pipelines, trains KNN/XGBoost, displays classification reports, and outputs model pickle files.
 *   `gui.py`: Interactive desktop GUI designed with modern, styling configurations in PyQt6. Employs a dynamic layout builder that reads feature schemas and displays prediction results with responsive, clean color states.
 *   `Dataset_Description.pdf`: Academic documentation providing granular insights on columns, clinical parameters, and features included in the patient warehouse.
+
+---
+
+### 👤 Author
+* **Mark Amgad Nassief Botros Mekhaiel**
+  * *Artificial Intelligence Engineering Student*
+  * *Faculty of Computer Science and Engineering*
+  * *New Mansoura University*

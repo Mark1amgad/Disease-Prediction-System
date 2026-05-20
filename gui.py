@@ -7,13 +7,56 @@ from PyQt6.QtWidgets import (
     QGridLayout, QLabel, QPushButton, QComboBox, QDoubleSpinBox,
     QScrollArea, QFrame, QMessageBox
 )
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, QThread, pyqtSignal
+from PyQt6.QtGui import QIcon
+
+class PredictionWorker(QThread):
+    """Runs model prediction in a background thread to keep the GUI responsive."""
+    result_ready = pyqtSignal(str, bool)   # (status_text, is_positive)
+    error_occurred = pyqtSignal(str)
+
+    def __init__(self, model, df, label_encoder):
+        super().__init__()
+        self.model = model
+        self.df = df
+        self.label_encoder = label_encoder
+
+    def run(self):
+        try:
+            probabilities = self.model.predict_proba(self.df)[0]
+            prob_list = list(probabilities)
+            max_prob = max(prob_list)
+            pred_idx = prob_list.index(max_prob)
+            confidence = max_prob * 100
+            prediction_label = self.label_encoder.inverse_transform([pred_idx])[0]
+
+            is_positive = (prediction_label != "N")
+            if is_positive:
+                status = f"Diagnosis: POSITIVE (مريض/إيجابي)\n\nDetected Disease Subtype: {prediction_label}\nConfidence Score: {confidence:.2f}%"
+            else:
+                status = f"Diagnosis: NEGATIVE (سليم/سلبي)\n\nPatient is Normal\nConfidence Score: {confidence:.2f}%"
+
+            self.result_ready.emit(status, is_positive)
+        except Exception as e:
+            self.error_occurred.emit(str(e))
+
 
 class DiagnosticsGUI(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Disease Prediction System")
         self.resize(850, 750)
+        self._worker = None   # keep reference to prevent GC
+
+        # Set window icon (top-left title bar)
+        if getattr(sys, 'frozen', False):
+            base_dir = os.path.dirname(sys.executable)
+        else:
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+        icon_path = os.path.join(base_dir, "1000308059.ico")
+        if os.path.exists(icon_path):
+            self.setWindowIcon(QIcon(icon_path))
+
         self.setup_ui()
         self.load_models()
 
@@ -159,6 +202,10 @@ class DiagnosticsGUI(QMainWindow):
                 row += 1
 
     def run_prediction(self):
+        # Prevent double-click while a prediction is already running
+        if self._worker and self._worker.isRunning():
+            return
+
         # 1. Gather all dynamic input fields
         data = {}
         for feature, widget in self.inputs.items():
@@ -166,28 +213,41 @@ class DiagnosticsGUI(QMainWindow):
                 data[feature] = widget.value()
             else:
                 data[feature] = widget.currentText()
-                
+
         df = pd.DataFrame([data])
-        
-        # 2. Feed it through the selected Model
-        if self.model_selector.currentText() == "XGBoost":
-            pred_idx = self.xgb_model.predict(df)[0]
-        else:
-            pred_idx = self.knn_model.predict(df)[0]
-            
-        prediction_label = self.label_encoder.inverse_transform([pred_idx])[0]
-        
-        # 3. Format Output
-        is_positive = (prediction_label != "N")
-        
+
+        # 2. Select model
+        model = self.xgb_model if self.model_selector.currentText() == "XGBoost" else self.knn_model
+
+        # 3. Show loading state and disable button
+        self.predict_btn.setEnabled(False)
+        self.predict_btn.setText("Predicting...")
+        self.result_label.setText("Running prediction, please wait...")
+        self.result_label.setStyleSheet("font-size: 18px; color: #888888; margin-top: 15px; padding: 20px; background-color: #1A1A1A; border-radius: 8px; border: 1px dashed #333333;")
+
+        # 4. Run prediction in background thread
+        self._worker = PredictionWorker(model, df, self.label_encoder)
+        self._worker.result_ready.connect(self._on_prediction_done)
+        self._worker.error_occurred.connect(self._on_prediction_error)
+        self._worker.start()
+
+    def _on_prediction_done(self, status, is_positive):
+        """Called from the main thread when background prediction finishes."""
         if is_positive:
-            status = f"Diagnosis: POSITIVE (مريض/إيجابي)\n\nDetected Disease Subtype: {prediction_label}"
-            self.result_label.setStyleSheet("font-size: 24px; color: #FF5252; margin-top: 15px; padding: 20px; background-color: #331010; border-radius: 8px; font-weight: bold; border: 2px solid #661010;")
+            self.result_label.setStyleSheet("font-size: 20px; color: #FF5252; margin-top: 15px; padding: 20px; background-color: #331010; border-radius: 8px; font-weight: bold; border: 2px solid #661010;")
         else:
-            status = f"Diagnosis: NEGATIVE (سليم/سلبي)\n\nPatient is Normal"
-            self.result_label.setStyleSheet("font-size: 24px; color: #76FF03; margin-top: 15px; padding: 20px; background-color: #103310; border-radius: 8px; font-weight: bold; border: 2px solid #106610;")
-            
+            self.result_label.setStyleSheet("font-size: 20px; color: #76FF03; margin-top: 15px; padding: 20px; background-color: #103310; border-radius: 8px; font-weight: bold; border: 2px solid #106610;")
         self.result_label.setText(status)
+        self.predict_btn.setEnabled(True)
+        self.predict_btn.setText("Predict Diagnosis")
+
+    def _on_prediction_error(self, error_msg):
+        """Called from the main thread if prediction raised an exception."""
+        QMessageBox.critical(self, "Prediction Error", f"An error occurred during prediction:\n\n{error_msg}")
+        self.predict_btn.setEnabled(True)
+        self.predict_btn.setText("Predict Diagnosis")
+        self.result_label.setText("Awaiting input to generate prediction...")
+        self.result_label.setStyleSheet("font-size: 18px; color: #888888; margin-top: 15px; padding: 20px; background-color: #1A1A1A; border-radius: 8px; border: 1px dashed #333333;")
 
     def populate_random(self):
         import random
