@@ -4,6 +4,12 @@ A modern, highly responsive, dark-themed PyQt6 graphical desktop application tha
 
 ---
 
+## 📸 Screenshot
+
+![Disease Prediction System GUI](Screenshot.png)
+
+---
+
 ## 🌟 Key Features
 
 *   **Dual Predictive Engines**: Toggle seamlessly between **K-Nearest Neighbors (KNN)** (distance-based, optimized with standardized scaling) and **XGBoost** (gradient-boosted trees, optimized for categorical/non-linear traits).
@@ -118,7 +124,8 @@ You can compile this PyQt6 project into a single, clean `.exe` application with 
 The project features a tailored `.gitignore` to prevent accidental commits of large datasets and model files to GitHub:
 *   `Data Warehouse Multiclass.csv` (94.1 MB) - **Ignored** (exceeds standard limits).
 *   `models/*.pkl` (approx. 14 MB total binary files) - **Ignored** (binary weights).
-*   `__pycache__/` and build artifacts (`build/`, `dist/`, `*.spec`) - **Ignored**.
+*   `__pycache__/` and build artifacts (`build/`, `dist/`) - **Ignored**.
+*   `*.spec` - **Tracked** (portable build configuration for the project).
 
 ---
 
