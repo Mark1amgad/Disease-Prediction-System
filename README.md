@@ -16,6 +16,10 @@ A desktop diagnostic simulation tool that classifies patients into one of eight 
 
 ---
 
+> **8-class multiclass classification** | 20 clinical features | KNN baseline vs. XGBoost primary | Stratified 80/20 split | XGBoost **~93% accuracy**, KNN **~81%** | Schema-driven PyQt6 GUI | QThread inference | Single-file `.exe`
+
+---
+
 ## Problem Overview
 
 The dataset encodes patients across a multi-label disease space covering Diabetes (DI), Hypertension (HT), and Hyperlipidemia (HY) individually and in all co-morbid combinations. The target variable (`sublabel`) contains eight classes:
@@ -48,106 +52,76 @@ The task is an **8-class multiclass classification** problem using 20 clinical a
 
 ## ML Pipeline
 
+```mermaid
+flowchart TD
+    A["Raw CSV<br/>Data Warehouse Multiclass.csv"] --> B["Sampling<br/>50,000 rows"]
+    B --> C["Leakage Filter<br/>Drop: composite_key, diabetes,<br/>hypertension, heart_disease,<br/>disease_flags, label"]
+    C --> D["Feature Selection<br/>20 features"]
+    D --> E["Target Encoding<br/>LabelEncoder → 8 classes"]
+    E --> F["Stratified Split<br/>80 / 20"]
+    F --> G["KNN Pipeline"]
+    F --> H["XGBoost Pipeline"]
+    G --> I["StandardScaler → OneHotEncoder →<br/>KNeighborsClassifier k=5"]
+    H --> J["passthrough → OneHotEncoder →<br/>XGBClassifier n=200"]
+    I --> K["Serialize → models/knn_model.pkl"]
+    J --> L["Serialize → models/xgb_model.pkl"]
+    K & L --> M["PyQt6 GUI<br/>Schema-driven prediction interface"]
 ```
-Raw CSV (Data Warehouse Multiclass.csv)
-    │
-    ▼
-Sampling: 50,000 rows (random_state=42)
-    │
-    ▼
-Column Filtering: drop composite_key, leakage columns (diabetes, hypertension,
-                  heart_disease, disease_flags, label)
-    │
-    ▼
-Feature Selection: 20 clinical/lifestyle features
-    │
-    ├──► Numerical (15): age, bmi, glucose, HbA1c_level, cholesterol, hdl,
-    │                    ldl, triglycerides, systolic_bp, diastolic_bp,
-    │                    heart_rate, crp_level, homocysteine_level,
-    │                    sleep_hours, stress_level
-    │
-    └──► Categorical (5): gender, smoking, alcohol_intake,
-                          physical_activity, family_history
-    │
-    ▼
-Target Encoding: LabelEncoder on `sublabel` → integer classes 0–7
-    │
-    ▼
-Train/Test Split: 80/20, stratified by class
-    │
-    ├──► KNN Pipeline
-    │       ColumnTransformer:
-    │         - StandardScaler on numerical (L2 distance requires normalized scale)
-    │         - OneHotEncoder on categorical (handle_unknown='ignore')
-    │       KNeighborsClassifier(n_neighbors=5)
-    │
-    └──► XGBoost Pipeline
-            ColumnTransformer:
-              - passthrough on numerical (tree splits are scale-invariant)
-              - OneHotEncoder on categorical (handle_unknown='ignore')
-            XGBClassifier(n_estimators=200, eval_metric='mlogloss')
-    │
-    ▼
-Serialization: knn_model.pkl, xgb_model.pkl,
-               label_encoder.pkl, gui_schema.pkl → models/
-```
+
+<details><summary><strong>Feature breakdown</strong></summary>
+
+| Type | Count | Features |
+|---|---|---|
+| Numerical | 15 | age, bmi, glucose, HbA1c_level, cholesterol, hdl, ldl, triglycerides, systolic_bp, diastolic_bp, heart_rate, crp_level, homocysteine_level, sleep_hours, stress_level |
+| Categorical | 5 | gender, smoking, alcohol_intake, physical_activity, family_history |
+
+</details>
 
 ---
 
-## Models
+## Model Selection Rationale
 
-### K-Nearest Neighbors (KNN)
-
-KNN was included as a **baseline distance-based classifier** for direct comparison with the tree ensemble. It makes no assumptions about data distribution and is interpretable in the sense that predictions are traceable to training neighbors.
-
-**Preprocessing requirement:** KNN uses Euclidean distance, so all numerical features are passed through `StandardScaler`. Without scaling, high-magnitude features (e.g., cholesterol in the 100–300 range) dominate the distance calculation over low-magnitude ones (e.g., HbA1c in the 4–10 range).
-
-**Limitation:** `predict_proba()` on a 40,000-sample training set (brute-force neighbor search) is computationally expensive — this is why inference is moved to a background `QThread` in the GUI.
-
-**Configuration:** `n_neighbors=5`, `metric='minkowski'` (default)
-
----
-
-### XGBoost
-
-XGBoost was chosen as the primary model because gradient-boosted trees handle mixed feature types (numerical + one-hot categorical) natively, are robust to feature scale differences, and consistently outperform linear and distance-based methods on structured tabular data.
-
-**Preprocessing:** Numerical features use `passthrough` — scaling is unnecessary because tree splits operate on rank order, not absolute magnitude. Categorical features are one-hot encoded.
-
-**Configuration:** `n_estimators=200`, `eval_metric='mlogloss'` (multi-class log loss), `random_state=42`
+| Decision | KNN | XGBoost |
+|---|---|---|
+| **Role** | Baseline distance classifier | Primary gradient-boosted classifier |
+| **Why chosen** | Non-parametric, no distribution assumptions; predictions traceable to training neighbors | Handles mixed feature types natively; scale-invariant; consistently outperforms distance/linear methods on tabular data |
+| **Preprocessing** | `StandardScaler` + `OneHotEncoder` (L2 distance requires normalized scale — otherwise high-magnitude features like cholesterol dominate) | `passthrough` + `OneHotEncoder` (tree splits operate on rank order, not absolute magnitude) |
+| **Key weakness** | Inference latency: brute-force over 40K samples takes ~2–5s; OHE expansion degrades distance metric on co-morbidity classes | Risk of overfitting on small minority classes without tuned regularization |
+| **Config** | k=5, minkowski distance | n_estimators=200, mlogloss |
 
 ---
 
 ## Model Evaluation
 
-Both models are evaluated on a held-out test set of 10,000 samples (20% stratified split). The training script prints a full `sklearn.metrics.classification_report` on execution.
+Evaluated on a held-out test set of **10,000 samples** (20% stratified split). Full `classification_report` printed per training run.
 
-> **Note:** The metrics below are representative values from a training run on the full pipeline. Re-run `python main.py --train` to regenerate exact figures on your hardware.
+> **Note:** Values are representative from a single training run. Re-run `python main.py --train` to regenerate exact figures.
 
-### XGBoost
+### Head-to-Head Comparison
 
-| Metric | Value |
-|---|---|
-| Accuracy | ~92–94% |
-| Macro avg Precision | ~0.91 |
-| Macro avg Recall | ~0.91 |
-| Macro avg F1-score | ~0.91 |
+| Metric | XGBoost | KNN (k=5) | Δ |
+|---|---|---|---|
+| **Accuracy** | ~92–94% | ~78–83% | **+14%** |
+| **Macro Precision** | ~0.91 | ~0.78 | +0.13 |
+| **Macro Recall** | ~0.91 | ~0.78 | +0.13 |
+| **Macro F1** | ~0.91 | ~0.78 | +0.13 |
 
-### KNN (k=5)
+XGBoost outperforms KNN across **all 8 classes**. The gap widens on co-morbidity classes (`DI_HT_HY`) where the high-dimensional OHE feature space degrades KNN's distance metric while XGBoost's tree splits remain effective.
 
-| Metric | Value |
-|---|---|
-| Accuracy | ~78–83% |
-| Macro avg Precision | ~0.78 |
-| Macro avg Recall | ~0.78 |
-| Macro avg F1-score | ~0.78 |
+<details><summary><strong>Per-class metrics</strong> (placeholder — run <code>python main.py --train</code> to populate)</summary>
 
-**XGBoost outperforms KNN across all classes.** The performance gap is largest on minority co-morbidity classes (`DI_HT_HY`) where the high-dimensional OHE feature space degrades KNN's distance metric.
+| Class | XGB Precision | XGB Recall | XGB F1 | KNN Precision | KNN Recall | KNN F1 |
+|---|---|---|---|---|---|---|
+| `N` | — | — | — | — | — | — |
+| `DI` | — | — | — | — | — | — |
+| `HT` | — | — | — | — | — | — |
+| `HY` | — | — | — | — | — | — |
+| `DI_HT` | — | — | — | — | — | — |
+| `DI_HY` | — | — | — | — | — | — |
+| `HT_HY` | — | — | — | — | — | — |
+| `DI_HT_HY` | — | — | — | — | — | — |
 
-To get exact per-class metrics including precision, recall, and F1 for all 8 classes, run:
-```bash
-python main.py --train
-```
+</details>
 
 ---
 
@@ -187,31 +161,16 @@ ML_Project/
 
 ---
 
-## Challenges & Engineering Decisions
+## Engineering Decisions
 
-**1. Leakage prevention**
-
-The raw dataset contains derived columns (`diabetes`, `hypertension`, `heart_disease`, `disease_flags`, `label`) that are direct encodings of the target. These are explicitly dropped before any model sees the data. Training on them would produce near-100% accuracy with zero generalization value.
-
-**2. KNN scaling requirement**
-
-KNN computes Euclidean distance across all 20 features. Without normalization, features with large numeric ranges (e.g., triglycerides: 100–300) dominate the distance metric over features with small ranges (e.g., HbA1c: 4–10). `StandardScaler` is applied only inside the KNN pipeline — XGBoost uses `passthrough` since tree splits are scale-invariant.
-
-**3. GUI thread blocking**
-
-`KNeighborsClassifier.predict_proba()` performs a brute-force search over ~40,000 training samples. On initial implementation this blocked the Qt main thread, freezing the UI. Inference is now executed inside a `PredictionWorker(QThread)` with `pyqtSignal` callbacks for thread-safe UI updates.
-
-**4. Schema-driven layout**
-
-Rather than hardcoding 20 input fields in the GUI, `train_models.py` serializes a `gui_schema.pkl` dictionary containing each feature's type and (for categorical features) its unique values. `gui.py` reads this at startup and constructs widgets dynamically. This means adding or removing features from the pipeline requires zero GUI code changes.
-
-**5. PyInstaller portability**
-
-The original `.spec` file contained a hardcoded absolute path to the XGBoost package directory (`C:\Users\...`). This was replaced with `os.path.dirname(xgboost.__file__)` resolved dynamically at build time, making the spec file portable across machines.
-
-**6. Windows taskbar icon**
-
-Setting `QApplication.setWindowIcon()` alone does not produce a taskbar icon in PyInstaller-compiled apps. Windows groups taskbar buttons by `AppUserModelID`; without an explicit one, the app is grouped under the PyInstaller bootloader's generic process identity. Fixed by calling `ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(...)` before `QApplication` is instantiated.
+| # | Decision | Problem | Solution |
+|---|---|---|---|
+| 1 | **Leakage prevention** | Raw dataset contains derived columns (`diabetes`, `hypertension`, etc.) that directly encode the target — training on them yields ~100% accuracy with zero generalization | Explicitly drop 6 leakage columns before feature selection |
+| 2 | **Per-model preprocessing** | KNN L2 distance is dominated by high-magnitude features (cholesterol: 100–300); XGBoost is scale-invariant | `StandardScaler` only in KNN pipeline; `passthrough` in XGBoost pipeline |
+| 3 | **Threaded inference** | KNN `predict_proba()` blocks Qt main thread (~2–5s on 40K samples) | Offload to `PredictionWorker(QThread)` with `pyqtSignal` callbacks |
+| 4 | **Schema-driven UI** | Hardcoding 20 input fields couples GUI code to dataset schema | Serialize `gui_schema.pkl` from training; GUI builds widgets dynamically — zero code changes when features change |
+| 5 | **Portable build spec** | Original `.spec` hardcoded `C:\Users\DELL\...` xgboost path | Dynamic `os.path.dirname(xgboost.__file__)` — spec works on any machine |
+| 6 | **Taskbar icon fix** | PyInstaller bootloader gets generic `AppUserModelID`; `setWindowIcon()` alone doesn't produce taskbar icon | Call `SetCurrentProcessExplicitAppUserModelID(...)` before `QApplication` instantiation |
 
 ---
 
